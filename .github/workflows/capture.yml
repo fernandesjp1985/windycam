@@ -77,10 +77,17 @@ jobs:
           printf "%s" "S. M. V. Boa | Sátão" > titulo.txt
           printf "%s" "$DATA_HORA" > data.txt
           printf "%s" "$TEMP_C" > temp.txt
-          printf "%s" "Hum: ${HUM}%  |  Vento: ${VENTO_KMH} km/h${DIR}" > vento.txt
+          printf "%s" "Hum: ${HUM}%  |  Vento: ${VENTO_KMH} km/h ${DIR}" > vento.txt
           printf "%s" "Chuva: ${CHUVA_MM} mm" > chuva.txt
 
-          timeout 20s ffmpeg -y -rtsp_transport tcp -timeout 5000000 -i "${{ secrets.RTSP_URL }}" \
-            -analyzeduration 1000000 -probesize 1000000 \
-            -vf "scale=1400:-1,crop=1280:720:(iw-1280)/2:ih-720,drawbox=x=20:y=ih-180:w=340:h=145:color=black@0.45:t=fill,drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:textfile='titulo.txt':fontcolor=white:fontsize=20:x=36:y=h-165,drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf:textfile='data.txt':fontcolor=white@0.85:fontsize=17:x=36:y=h-137,drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:textfile='temp.txt':fontcolor=${TEMP_COLOR}:fontsize=34:x=36:y=h-107,drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf:textfile='vento.txt':expansion=none:fontcolor=white:fontsize=18:x=36:y=h-67,drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf:textfile='chuva.txt':fontcolor=#4FC3F7:fontsize=18:x=36:y=h-43" \
-            -frames:
+          timeout 20s ffmpeg -y -rtsp_transport tcp -timeout 5000000 -i "${{ secrets.RTSP_URL }}" -analyzeduration 1000000 -probesize 1000000 -vf "scale=1400:-1,crop=1280:720:(iw-1280)/2:ih-720,drawbox=x=20:y=ih-180:w=340:h=145:color=black@0.45:t=fill,drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:textfile='titulo.txt':fontcolor=white:fontsize=20:x=36:y=h-165,drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf:textfile='data.txt':fontcolor=white@0.85:fontsize=17:x=36:y=h-137,drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:textfile='temp.txt':fontcolor=${TEMP_COLOR}:fontsize=34:x=36:y=h-107,drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf:textfile='vento.txt':expansion=none:fontcolor=white:fontsize=18:x=36:y=h-67,drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf:textfile='chuva.txt':fontcolor=#4FC3F7:fontsize=18:x=36:y=h-43" -frames:v 1 -q:v 2 snapshot.jpg
+
+      - name: Forçar Atualização no Repositório
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "github-actions[bot]@users.noreply.github.com"
+          date -u > .last_update
+          git add snapshot.jpg .last_update
+          git diff --quiet && git diff --staged --quiet || (git commit -m "Auto snapshot: $(date -u +'%Y-%m-%d %H:%M:%S UTC')" || exit 0)
+          git pull --rebase origin main
+          git push origin main
