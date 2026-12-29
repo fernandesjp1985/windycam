@@ -19,30 +19,70 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Instalar Dependencias
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg jq curl fonts-dejavu-core python3
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg jq curl fonts-dejavu-core
 
-      - name: Obter Temperatura da Estacao
+      - name: Capturar Frame 16:9 com Painel Meteorologico
+        env:
+          TZ: Europe/Lisbon
         run: |
+          DATA_HORA="$(date '+%d-%m-%Y %H:%M')"
           API_URL="https://api.weather.com/v2/pws/observations/current?stationId=${{ secrets.WU_STATION_ID }}&format=json&units=e&apiKey=${{ secrets.WU_API_KEY }}"
-          
-          RAW_F=$(curl -s --max-time 15 "$API_URL" | jq -r '.observations[0].imperial.temp // empty')
-          
-          if [ -z "$RAW_F" ] || [ "$RAW_F" = "null" ]; then
-            echo "CURRENT_TEMP=--.-" >> $GITHUB_ENV
-          else
-            TEMP_C=$(python3 -c "f = float('$RAW_F'); print(f'{(f - 32.0) * 5.0 / 9.0:.1f}')" 2>/dev/null || echo "--.-")
-            echo "CURRENT_TEMP=${TEMP_C}" >> $GITHUB_ENV
-          fi
+          JSON=$(curl -s --max-time 15 "$API_URL")
 
-      - name: Capturar Frame com Barra Preta e Dados Centrados
-        run: |
-          export TZ="Europe/Lisbon"
-          HORA=$(date +'%d-%m-%Y %H\:%M\:%S')
-          BANNER="S. M. V. BOA | $HORA | ${CURRENT_TEMP} °C"
+          TEMP_F=$(echo "$JSON" | jq -r '.observations[0].imperial.temp // empty')
+          HUM=$(echo "$JSON" | jq -r '.observations[0].humidity // "N/D"')
+          VENTO_MPH=$(echo "$JSON" | jq -r '.observations[0].imperial.windSpeed // "0"')
+          CHUVA_IN=$(echo "$JSON" | jq -r '.observations[0].imperial.precipTotal // "0"')
+          GRAUS=$(echo "$JSON" | jq -r '.observations[0].winddir // empty')
+
+          TEMP_VAL=$(awk -v f="$TEMP_F" 'BEGIN { if (f == "" || f == "null") print ""; else printf "%.1f", (f - 32) * 5 / 9 }')
+          TEMP_C=$(awk -v t="$TEMP_VAL" 'BEGIN { if (t == "") print "N/D"; else print t "°C" }')
+          VENTO_KMH=$(awk -v m="$VENTO_MPH" 'BEGIN { printf "%.1f", m * 1.60934 }')
+          CHUVA_MM=$(awk -v i="$CHUVA_IN" 'BEGIN { printf "%.1f", i * 25.4 }')
+
+          TEMP_COLOR=$(awk -v t="$TEMP_VAL" 'BEGIN {
+            if (t == "") { print "#FFFFFF"; exit }
+            # Pontos: <=0 (Azul claro), 10 (Verde), 20 (Amarelo), 30 (Vermelho), >=38 (Magenta)
+            pts[1]=0;  r[1]=79;  g[1]=195; b[1]=247
+            pts[2]=10; r[2]=0;   g[2]=230; b[2]=118
+            pts[3]=20; r[3]=255; g[3]=214; b[3]=0
+            pts[4]=30; r[4]=255; g[4]=82;  b[4]=82
+            pts[5]=38; r[5]=224; g[5]=64;  b[5]=251
+
+            if (t <= pts[1]) {
+              printf "#%02X%02X%02X", r[1], g[1], b[1]; exit
+            }
+            if (t >= pts[5]) {
+              printf "#%02X%02X%02X", r[5], g[5], b[5]; exit
+            }
+            for (i = 1; i < 5; i++) {
+              if (t >= pts[i] && t <= pts[i+1]) {
+                ratio = (t - pts[i]) / (pts[i+1] - pts[i])
+                rr = int(r[i] + ratio * (r[i+1] - r[i]))
+                gg = int(g[i] + ratio * (g[i+1] - g[i]))
+                bb = int(b[i] + ratio * (b[i+1] - b[i]))
+                printf "#%02X%02X%02X", rr, gg, bb
+                exit
+              }
+            }
+          }')
+
+          DIR=$(awk -v g="$GRAUS" 'BEGIN {
+            if (g == "" || g == "null") { print ""; exit }
+            split("N NE E SE S SW W NW", d, " ")
+            idx = int(((g + 22.5) % 360) / 45) + 1
+            print d[idx]
+          }')
+
+          printf "%s" "S. M. V. BOA" > titulo.txt
+          printf "%s" "$DATA_HORA" > data.txt
+          printf "%s" "$TEMP_C" > temp.txt
+          printf "%s" "Hum: ${HUM}%  |  Vento: ${VENTO_KMH} km/h ${DIR}" > vento.txt
+          printf "%s" "Chuva: ${CHUVA_MM} mm" > chuva.txt
 
           timeout 20s ffmpeg -y -rtsp_transport tcp -timeout 5000000 -i "${{ secrets.RTSP_URL }}" \
             -analyzeduration 1000000 -probesize 1000000 \
-            -vf "drawbox=x=0:y=0:w=iw:h=110:color=black:t=fill,drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:text='$BANNER':fontcolor=white:fontsize=48:x=(w-text_w)/2:y=(110-text_h)/2" \
+            -vf "scale=1280:-1,crop=1280:720:(iw-1280)/2:(ih-720)/2,drawbox=x=20:y=ih-180:w=340:h=145:color=black@0.45:t=fill,drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:textfile='titulo.txt':fontcolor=white:fontsize=20:x=36:y=h-165,drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf:textfile='data.txt':fontcolor=white@0.85:fontsize=17:x=36:y=h-137,drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:textfile='temp.txt':fontcolor=${TEMP_COLOR}:fontsize=34:x=36:y=h-107,drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf:textfile='vento.txt':expansion=none:fontcolor=white:fontsize=18:x=36:y=h-67,drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf:textfile='chuva.txt':fontcolor=#4FC3F7:fontsize=18:x=36:y=h-43" \
             -frames:v 1 -q:v 2 snapshot.jpg
 
       - name: Forçar Atualização no Repositório
